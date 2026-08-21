@@ -9,6 +9,7 @@ const OPERATION_LABELS = {
 
 export default function ScanBoxesScreen({
   operationType,
+  dockDoorBarcode,
   trailerBarcode,
   scannedBoxes,
   onBoxScanned,
@@ -50,10 +51,20 @@ export default function ScanBoxesScreen({
         </div>
       </header>
 
-      {trailerBarcode && (
+      {(dockDoorBarcode || trailerBarcode) && (
         <div className="trailer-badge">
-          <span className="trailer-badge-label">Trailer:</span>
-          <span className="trailer-badge-value">{trailerBarcode}</span>
+          {dockDoorBarcode && (
+            <span className="badge-group">
+              <span className="trailer-badge-label">Dock Door:</span>
+              <span className="trailer-badge-value">{dockDoorBarcode}</span>
+            </span>
+          )}
+          {trailerBarcode && (
+            <span className="badge-group">
+              <span className="trailer-badge-label">Trailer:</span>
+              <span className="trailer-badge-value">{trailerBarcode}</span>
+            </span>
+          )}
         </div>
       )}
 

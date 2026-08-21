@@ -8,6 +8,7 @@ const OPERATION_LABELS = {
 
 export default function ScanTrailerScreen({
   operationType,
+  dockDoorBarcode,
   onTrailerScanned,
   onBack,
 }) {
@@ -50,6 +51,15 @@ export default function ScanTrailerScreen({
         </div>
       </header>
 
+      {dockDoorBarcode && (
+        <div className="trailer-badge">
+          <span className="badge-group">
+            <span className="trailer-badge-label">Dock Door:</span>
+            <span className="trailer-badge-value">{dockDoorBarcode}</span>
+          </span>
+        </div>
+      )}
+
       <main className="main-content">
         <div className="scan-card">
           <p className="scan-instruction">Scan Trailer Barcode</p>
@@ -82,7 +92,7 @@ export default function ScanTrailerScreen({
         </div>
 
         <button className="btn btn-back" onClick={onBack}>
-          ← Start Over
+          ← Back
         </button>
       </main>
     </div>
