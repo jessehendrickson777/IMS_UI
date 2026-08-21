@@ -380,6 +380,36 @@ body {
   padding-left: 2px;
 }
 
+/* Row under the inline scan bar: last-scanned readout + keyboard toggle */
+.scan-bar-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+/* Opt in to the on-screen keyboard for manual entry. The scan fields set
+   inputMode="none" so the keyboard stays down while a scanner is in use. */
+.btn-keyboard-toggle {
+  margin-top: 6px;
+  margin-left: auto;
+  padding: 6px 10px;
+  background: none;
+  border: none;
+  border-radius: 8px;
+  font-family: inherit;
+  font-size: 0.85rem;
+  color: var(--color-text-secondary);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.btn-keyboard-toggle[aria-pressed="true"] {
+  color: var(--color-accent);
+  background-color: var(--color-badge-bg);
+  text-decoration: none;
+}
+
 /* ─── Scanned summary count ───────────────────────────────── */
 .scanned-summary {
   padding: 10px 16px;

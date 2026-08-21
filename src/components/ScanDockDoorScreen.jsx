@@ -1,5 +1,6 @@
-import React, { useState, useRef, useEffect } from "react";
+import React from "react";
 import logo from "../assets/smilingGCropped.jpg";
+import useScannerInput from "../hooks/useScannerInput.js";
 
 const OPERATION_LABELS = {
   load: "Load Trailer",
@@ -11,30 +12,11 @@ export default function ScanDockDoorScreen({
   onDockDoorScanned,
   onBack,
 }) {
-  const [inputValue, setInputValue] = useState("");
-  const [error, setError] = useState("");
-  const inputRef = useRef(null);
-
-  useEffect(() => {
-    inputRef.current?.focus();
-  }, []);
-
-  const handleSubmit = (e) => {
-    e.preventDefault();
-    const trimmed = inputValue.trim();
-    if (!trimmed) {
-      setError("Please scan or enter a dock door barcode.");
-      inputRef.current?.focus();
-      return;
-    }
-    onDockDoorScanned(trimmed);
-  };
-
-  const handleKeyDown = (e) => {
-    if (e.key === "Enter") {
-      handleSubmit(e);
-    }
-  };
+  const { inputRef, error, softKeyboard, toggleSoftKeyboard, inputProps, handleSubmit } =
+    useScannerInput({
+      onScan: onDockDoorScanned,
+      emptyMessage: "Please scan or enter a dock door barcode.",
+    });
 
   return (
     <div className="screen">
@@ -60,21 +42,20 @@ export default function ScanDockDoorScreen({
               ref={inputRef}
               type="text"
               className="scan-input"
-              placeholder="Scan or type barcode..."
-              value={inputValue}
-              onChange={(e) => {
-                setInputValue(e.target.value);
-                setError("");
-              }}
-              onKeyDown={handleKeyDown}
-              autoComplete="off"
-              autoCorrect="off"
-              autoCapitalize="off"
-              spellCheck="false"
+              placeholder="Scan barcode..."
+              {...inputProps}
             />
             {error && <p className="input-error">{error}</p>}
             <button type="submit" className="btn btn-confirm btn-full">
               ✓ Confirm Dock Door
+            </button>
+            <button
+              type="button"
+              className="btn-keyboard-toggle"
+              onClick={toggleSoftKeyboard}
+              aria-pressed={softKeyboard}
+            >
+              ⌨ {softKeyboard ? "Hide keyboard" : "Enter manually"}
             </button>
           </form>
         </div>

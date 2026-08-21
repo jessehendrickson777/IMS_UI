@@ -1,5 +1,6 @@
-import React, { useState, useRef, useEffect } from "react";
+import React, { useState } from "react";
 import logo from "../assets/smilingGCropped.jpg";
+import useScannerInput from "../hooks/useScannerInput.js";
 
 const OPERATION_LABELS = {
   load: "Load Trailer",
@@ -15,29 +16,15 @@ export default function ScanBoxesScreen({
   onBoxScanned,
   onDone,
 }) {
-  const [inputValue, setInputValue] = useState("");
   const [lastScanned, setLastScanned] = useState("");
-  const inputRef = useRef(null);
 
-  useEffect(() => {
-    inputRef.current?.focus();
-  }, []);
-
-  const handleSubmit = (e) => {
-    e.preventDefault();
-    const trimmed = inputValue.trim();
-    if (!trimmed) return;
-    onBoxScanned(trimmed);
-    setLastScanned(trimmed);
-    setInputValue("");
-    inputRef.current?.focus();
+  const handleScan = (barcode) => {
+    onBoxScanned(barcode);
+    setLastScanned(barcode);
   };
 
-  const handleKeyDown = (e) => {
-    if (e.key === "Enter") {
-      handleSubmit(e);
-    }
-  };
+  const { inputRef, softKeyboard, toggleSoftKeyboard, inputProps, handleSubmit } =
+    useScannerInput({ onScan: handleScan });
 
   return (
     <div className="screen screen-boxes">
@@ -75,24 +62,28 @@ export default function ScanBoxesScreen({
             type="text"
             className="scan-input scan-input-inline"
             placeholder="Scan box barcode..."
-            value={inputValue}
-            onChange={(e) => setInputValue(e.target.value)}
-            onKeyDown={handleKeyDown}
-            autoComplete="off"
-            autoCorrect="off"
-            autoCapitalize="off"
-            spellCheck="false"
+            {...inputProps}
           />
           <button type="submit" className="btn btn-scan-add">
             Add
           </button>
         </form>
 
-        {lastScanned && (
-          <p className="last-scanned">
-            Last: <strong>{lastScanned}</strong>
-          </p>
-        )}
+        <div className="scan-bar-meta">
+          {lastScanned && (
+            <p className="last-scanned">
+              Last: <strong>{lastScanned}</strong>
+            </p>
+          )}
+          <button
+            type="button"
+            className="btn-keyboard-toggle"
+            onClick={toggleSoftKeyboard}
+            aria-pressed={softKeyboard}
+          >
+            ⌨ {softKeyboard ? "Hide keyboard" : "Enter manually"}
+          </button>
+        </div>
       </div>
 
       <div className="scanned-summary">
