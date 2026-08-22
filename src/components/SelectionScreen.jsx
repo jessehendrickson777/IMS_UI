@@ -2,7 +2,7 @@ import React from "react";
 import { PiTruckTrailerFill } from "react-icons/pi";
 import { FaBoxes } from "react-icons/fa";
 import { AiOutlineRotateRight } from "react-icons/ai";
-import logo from "../assets/smilingGCropped.jpg";
+import AppHeader from "./AppHeader.jsx";
 
 const OPERATIONS = [
   { key: "load", label: "Load Trailer", icon: <PiTruckTrailerFill /> },
@@ -10,18 +10,14 @@ const OPERATIONS = [
   { key: "tipper", label: "Tipper", icon: <AiOutlineRotateRight /> },
 ];
 
-export default function SelectionScreen({ onSelect }) {
+export default function SelectionScreen({
+  warehouseId,
+  onSelect,
+  onChangeWarehouse,
+}) {
   return (
     <div className="screen">
-      <header className="header">
-        <div className="header-inner">
-          <img src={logo} alt="Company Logo" className="header-logo" />
-          <div>
-            <h1 className="header-title">IMS</h1>
-            <p className="header-subtitle">Forklift Operations</p>
-          </div>
-        </div>
-      </header>
+      <AppHeader subtitle="Forklift Operations" warehouseId={warehouseId} />
 
       <main className="main-content">
         <p className="instruction-text">Select an operation to begin:</p>
@@ -38,6 +34,11 @@ export default function SelectionScreen({ onSelect }) {
             </button>
           ))}
         </div>
+
+        {/* Only reachable from the idle screen, never mid-session. */}
+        <button className="btn-change-warehouse" onClick={onChangeWarehouse}>
+          Change warehouse
+        </button>
       </main>
     </div>
   );

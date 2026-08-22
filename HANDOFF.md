@@ -23,12 +23,17 @@ npm run build    # outputs to dist/
 ## Flow
 
 ```
+[first run only] Warehouse Setup ─> Selection
+
 Selection ─> Confirmation ─> Scan Dock Door ─> Scan Trailer ─> Scan Boxes ─> Submitted ─> Selection
   (load / unload)                                                  │
                                                                    └─> Discard (confirm) ─> Selection
 Selection ─> Confirmation ───────────────────────────────────> Scan Boxes ─> Submitted ─> Selection
   (tipper)                                                (no dock door / trailer)
 ```
+
+An unprovisioned device short-circuits to Warehouse Setup before any stage
+renders — there is no point collecting scans that cannot be attributed to a site.
 
 Stages are a single string in `App.jsx` (`stage`), not URL routes. The tipper path
 skips the dock door and trailer steps entirely — **payloads for tipper have `null`
@@ -43,11 +48,16 @@ for both**.
 | `src/components/ConfirmationScreen.jsx` | Yes/no confirm                                            |
 | `src/components/ScanDockDoorScreen.jsx` | Dock door barcode                                         |
 | `src/components/ScanTrailerScreen.jsx`  | Trailer barcode                                           |
-| `src/components/ScanBoxesScreen.jsx`    | Repeating box scans, running list, submit / discard        |
+| `src/components/AppHeader.jsx`          | Shared header, incl. the always-visible warehouse badge    |
+| `src/components/WarehouseSetupScreen.jsx` | First-run device provisioning                           |
+| `src/components/ScanBoxesScreen.jsx`    | Box scans, commodity tally, submit / discard               |
 | `src/components/SubmittedScreen.jsx`    | Success confirmation after the server accepts             |
 | `src/hooks/useScannerInput.js`          | All barcode-scanner input handling                        |
 | `src/utils/ids.js`                      | Client-side session GUID                                  |
-| `src/services/imsApi.js`                | **Backend boundary — replace the stub here**              |
+| `src/utils/warehouseStore.js`           | Which warehouse this device is provisioned for            |
+| `src/utils/tally.js`                    | Groups scans into per-commodity counts                     |
+| `src/services/referenceData.js`         | Cached commodity / warehouse lists, fail-open lookups      |
+| `src/services/imsApi.js`                | **Backend boundary — replace the stubs here**             |
 
 `App.jsx` is the only stateful component. Screens are presentational — they take
 values and callbacks as props and own nothing but local UI state. **All backend
@@ -67,14 +77,16 @@ API should receive:
 ```json
 {
   "sessionId": "9f1c7e2a-4b8d-4f3a-9c21-7e5d0b6a1c34",
+  "warehouseId": "83",
   "operationType": "load",
   "startedAt": "2026-08-21T16:42:03.118Z",
   "completedAt": "2026-08-21T16:58:44.902Z",
   "dockDoor": { "barcode": "DD-12", "scannedAt": "2026-08-21T16:42:11.004Z" },
   "trailer": { "barcode": "TR-4482", "scannedAt": "2026-08-21T16:42:29.771Z" },
   "boxes": [
-    { "barcode": "BX-00019", "scannedAt": "2026-08-21T16:43:02.551Z" },
-    { "barcode": "BX-00020", "scannedAt": "2026-08-21T16:43:07.883Z" }
+    { "barcode": "UT-100", "scannedAt": "…", "unrecognised": false },
+    { "barcode": "UT-100", "scannedAt": "…", "unrecognised": false },
+    { "barcode": "SW-200", "scannedAt": "…", "unrecognised": false }
   ]
 }
 ```
@@ -84,6 +96,29 @@ and `trailer` are both `null`.
 
 Boxes are stored **newest-first** (prepended) because the UI shows most-recent at
 top. Reverse if you want chronological order on the wire.
+
+### Box barcodes are commodity types, not unique boxes
+
+**Repeated barcodes are expected and correct.** A barcode identifies what a box
+contains (Unprocessed Textiles, Salvage Wares, …), so twenty boxes of the same
+commodity produce twenty identical barcodes. Do not dedupe them, and do not treat
+repeats as an error.
+
+The payload is deliberately **one row per scan** rather than counts per commodity.
+Counts are a `GROUP BY` away, but per-scan timing cannot be recovered from
+counts — and that timing is what gives you throughput, how long a trailer took,
+and the only remaining signal of a scanner double-trigger. The UI shows a tally;
+the wire keeps the detail.
+
+A consequence worth knowing: because barcodes repeat, **an accidental double-scan
+is indistinguishable from two real boxes.** Nothing downstream can detect it. If
+counts start looking inflated, check the scanners' re-read delay setting.
+
+### warehouseId
+
+Set per device (see below) and sent on every session. `unrecognised` is `true`
+when the barcode was not in the device's commodity list at scan time — see the
+reference data section.
 
 ### sessionId
 
@@ -123,6 +158,52 @@ and the UI offers a retry. Clearing earlier means a failed submit silently
 destroys a whole trailer's worth of work, which is the single worst bug this app
 can have.
 
+### Reference data — two more endpoints
+
+`fetchCommodities()` and `fetchWarehouses()` in `imsApi.js`, consumed through
+`src/services/referenceData.js`. Both are optional: the app works with neither
+implemented.
+
+Expected shapes:
+
+```
+GET /api/commodities  ->  [{ "barcode": "UT-100", "label": "Unprocessed Textiles" }]
+GET /api/warehouses   ->  [{ "id": "83", "label": "Warehouse 83" }]
+```
+
+The rules the client follows, which the API should not fight:
+
+- **Cache-first.** Lists are read synchronously from `localStorage` and refreshed
+  in the background. Scanning never waits on a request, because warehouses have
+  dead zones.
+- **An empty response is ignored, not cached.** Far more likely a misconfigured
+  endpoint than an instruction to forget the list.
+- **Unknown codes warn, they do not block.** If a commodity is added server-side
+  and a handheld has not refreshed, strict rejection would stop work on the
+  floor. The operator gets a prompt and can add it anyway; the row is flagged
+  `unrecognised: true`. **A report on those flags is how you find devices with
+  stale lists** — worth building.
+- **Warehouses ship with a seed** (`WAREHOUSE_SEED`, currently 81/83/84/85/86/89)
+  because the list is needed at first run with no cache and possibly no network.
+  Commodities deliberately have no seed: a stale bundled list would look like
+  real validation and give false confidence about which codes are valid.
+
+### Warehouse assignment, and where it should end up
+
+Currently chosen on the device at first run, stored under `ims.warehouseId.v1`,
+shown in the header on every screen, and changeable only from the idle screen
+behind a confirmation.
+
+**This belongs on the server.** The right long-term answer is device
+registration: the handheld asks who it is and the server answers "warehouse 83",
+authoritatively. Please allow for that in the schema — device → warehouse
+assignment — and treat the client's `warehouseId` as a claim to validate rather
+than a fact. The client-side picker then degrades into a fallback for
+unregistered devices.
+
+Until then the exposure is a mis-provisioned device silently mislabelling every
+record it produces. Showing it in the header is the mitigation, not a fix.
+
 ### Testing the failure path
 
 In the browser console:
@@ -151,12 +232,9 @@ decision. Roughly in priority order:
 3. **No offline queue.** Submit is one request at the end of a session. In a dead
    zone it fails and the operator must wait and retry, holding a full session in
    memory. If dead zones are common, this wants a queue that drains later.
-4. **Duplicate scans are accepted silently.** The same box scanned twice creates
-   two rows. Reject at scan time, warn, or dedupe server-side?
-5. **No barcode validation.** All three prompts accept any string, so scanning a
-   box at the trailer prompt is silently recorded as a trailer. Fixable in the UI
-   if dock doors / trailers / boxes have distinguishable formats — needs the
-   barcode scheme.
+4. **Dock door and trailer barcodes are still unvalidated.** Box scans are now
+   checked against the commodity list, but the dock door and trailer prompts
+   accept any string. Needs those barcode schemes to fix.
 6. **Removals are not recorded.** An operator can remove a mis-scanned row (see
    below), and the removed box simply never reaches the payload. That is correct
    for a single submit at the end, but if this moves to per-scan posting it
@@ -180,7 +258,16 @@ decision. Roughly in priority order:
   Removal is blocked during submit for the same reason scans are.
 - **Box rows carry a local `id`** (`nextBoxIdRef` in `App.jsx`) used as the React
   list key and removal handle. It is deliberately not sent to the backend;
-  `buildSessionPayload()` maps rows down to `barcode` + `scannedAt`.
+  `buildSessionPayload()` maps rows down to `barcode`, `scannedAt`,
+  `unrecognised`.
+- **No duplicate detection**, by design — repeated barcodes are the normal case
+  for commodity codes.
+- **The box list is a tally, not individual rows.** Twenty identical
+  "Unprocessed Textiles" rows are unverifiable; grouped counts are what an
+  operator can check against the trailer. `[−]` removes the most recent scan of
+  that commodity, which is the only meaningful reading of "remove one of 20".
+- **Warehouse is device config, not session data**, so `clearSession()` leaves it
+  alone and it survives submits, discards and restarts.
 
 ---
 

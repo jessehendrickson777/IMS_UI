@@ -1,5 +1,5 @@
 import React from "react";
-import logo from "../assets/smilingGCropped.jpg";
+import AppHeader from "./AppHeader.jsx";
 import useScannerInput from "../hooks/useScannerInput.js";
 
 const OPERATION_LABELS = {
@@ -9,6 +9,7 @@ const OPERATION_LABELS = {
 
 export default function ScanTrailerScreen({
   operationType,
+  warehouseId,
   dockDoorBarcode,
   onTrailerScanned,
   onBack,
@@ -21,15 +22,10 @@ export default function ScanTrailerScreen({
 
   return (
     <div className="screen">
-      <header className="header">
-        <div className="header-inner">
-          <img src={logo} alt="Company Logo" className="header-logo" />
-          <div>
-            <h1 className="header-title">IMS</h1>
-            <p className="header-subtitle">{OPERATION_LABELS[operationType]}</p>
-          </div>
-        </div>
-      </header>
+      <AppHeader
+        subtitle={OPERATION_LABELS[operationType]}
+        warehouseId={warehouseId}
+      />
 
       {dockDoorBarcode && (
         <div className="trailer-badge">

@@ -5,10 +5,21 @@ import ScanDockDoorScreen from './components/ScanDockDoorScreen.jsx';
 import ScanTrailerScreen from './components/ScanTrailerScreen.jsx';
 import ScanBoxesScreen from './components/ScanBoxesScreen.jsx';
 import SubmittedScreen from './components/SubmittedScreen.jsx';
+import WarehouseSetupScreen from './components/WarehouseSetupScreen.jsx';
 import { createSessionId } from './utils/ids.js';
 import { submitSession } from './services/imsApi.js';
+import {
+  isUnrecognisedBarcode,
+  readCommodities,
+  readWarehouses,
+  refreshCommodities,
+  refreshWarehouses,
+} from './services/referenceData.js';
+import { readWarehouseId, writeWarehouseId } from './utils/warehouseStore.js';
+import { buildCommodityTally } from './utils/tally.js';
 
 // App stages
+// 'warehouse-setup' -> pick which warehouse this device belongs to
 // 'selection'       -> user picks an operation type
 // 'confirmation'    -> user confirms their choice
 // 'scan-dock-door'  -> (Load/Unload only) user scans the dock door barcode
@@ -21,6 +32,13 @@ import { submitSession } from './services/imsApi.js';
 const UNDO_WINDOW_MS = 6000;
 
 export default function App() {
+  // Device configuration and reference data. Read synchronously from cache so
+  // there is no loading state on the scanning path, then refreshed in the
+  // background. An unset warehouse is what puts the app into setup.
+  const [warehouseId, setWarehouseId] = useState(() => readWarehouseId());
+  const [warehouses, setWarehouses] = useState(() => readWarehouses());
+  const [commodities, setCommodities] = useState(() => readCommodities());
+
   const [stage, setStage] = useState('selection');
   const [operationType, setOperationType] = useState(null); // 'load' | 'unload' | 'tipper'
   const [dockDoorBarcode, setDockDoorBarcode] = useState('');
@@ -45,6 +63,8 @@ export default function App() {
   // A removed box is held briefly so it can be put back, since the remove
   // buttons sit in a list an operator is tapping at speed with gloves on.
   const [pendingUndo, setPendingUndo] = useState(null); // { box }
+  // A scanned barcode that is not in the commodity list, awaiting confirmation.
+  const [pendingUnknownScan, setPendingUnknownScan] = useState(null);
   const undoTimerRef = useRef(null);
   // Stable per-row identity, so removing a row cannot disturb the others.
   const nextBoxIdRef = useRef(1);
@@ -57,6 +77,31 @@ export default function App() {
   };
 
   useEffect(() => clearUndoTimer, []);
+
+  // Background refresh of reference data. Deliberately not awaited anywhere and
+  // never surfaces an error: the cached values are already in state, and a
+  // failed refresh must not interrupt an operator.
+  useEffect(() => {
+    let cancelled = false;
+
+    refreshWarehouses().then((list) => {
+      if (!cancelled) setWarehouses(list);
+    });
+    refreshCommodities().then((list) => {
+      if (!cancelled) setCommodities(list);
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const handleWarehouseConfirm = (id) => {
+    if (!id) return;
+    writeWarehouseId(id);
+    setWarehouseId(id);
+    setStage('selection');
+  };
 
   const handleOperationSelect = (type) => {
     setOperationType(type);
@@ -100,11 +145,7 @@ export default function App() {
     setStage('scan-boxes');
   };
 
-  const handleBoxScanned = (barcode) => {
-    // A scan landing mid-submit would not be in the payload already sent, and
-    // would then be cleared on success. Drop it; the input is disabled too.
-    if (submitState === 'submitting') return;
-
+  const addBox = (barcode, unrecognised) => {
     const now = new Date();
     nextBoxIdRef.current += 1;
     setScannedBoxes((prev) => [
@@ -112,6 +153,8 @@ export default function App() {
         // Local row identity only — not sent to the backend.
         id: nextBoxIdRef.current,
         barcode,
+        // Recorded so the server can report on codes a device did not know.
+        unrecognised,
         // Canonical value for the backend.
         scannedAt: now.toISOString(),
         // Locale-formatted copy, for the on-screen list only.
@@ -120,6 +163,33 @@ export default function App() {
       ...prev,
     ]);
   };
+
+  const handleBoxScanned = (barcode) => {
+    // A scan landing mid-submit would not be in the payload already sent, and
+    // would then be cleared on success. Drop it; the input is disabled too.
+    if (submitState === 'submitting') return;
+    // Already asking about an unknown code — ignore until that is answered.
+    if (pendingUnknownScan) return;
+
+    // Unknown codes are confirmed, not rejected. A code missing from a stale
+    // local list is more likely newly added than invalid, and blocking it would
+    // stop work on the floor. But asking still catches the real mistake this
+    // guards against: a trailer or dock door barcode scanned into the box field.
+    if (isUnrecognisedBarcode(commodities, barcode)) {
+      setPendingUnknownScan(barcode);
+      return;
+    }
+
+    addBox(barcode, false);
+  };
+
+  const handleConfirmUnknownScan = () => {
+    if (!pendingUnknownScan) return;
+    addBox(pendingUnknownScan, true);
+    setPendingUnknownScan(null);
+  };
+
+  const handleRejectUnknownScan = () => setPendingUnknownScan(null);
 
   const handleRemoveBox = (id) => {
     // Mid-submit the payload has already been built, so the list must not move.
@@ -158,6 +228,7 @@ export default function App() {
   // the single place to read the collected data from; see HANDOFF.md, seam 4.
   const buildSessionPayload = () => ({
     sessionId,
+    warehouseId,
     operationType,
     startedAt: sessionStartedAt,
     completedAt: new Date().toISOString(),
@@ -167,12 +238,19 @@ export default function App() {
     trailer: trailerBarcode
       ? { barcode: trailerBarcode, scannedAt: trailerScannedAt }
       : null,
-    boxes: scannedBoxes.map(({ barcode, scannedAt }) => ({ barcode, scannedAt })),
+    // One row per scan rather than counts per commodity: counts are trivially
+    // derivable from rows, but per-scan timing cannot be recovered from counts.
+    boxes: scannedBoxes.map(({ barcode, scannedAt, unrecognised }) => ({
+      barcode,
+      scannedAt,
+      unrecognised,
+    })),
   });
 
   const clearSession = () => {
     clearUndoTimer();
     setPendingUndo(null);
+    setPendingUnknownScan(null);
     setOperationType(null);
     setDockDoorBarcode('');
     setTrailerBarcode('');
@@ -195,12 +273,14 @@ export default function App() {
     try {
       await submitSession(buildSessionPayload());
 
-      // Only now is it safe to discard the operator's work.
+      // Only now is it safe to discard the operator's work. The breakdown is
+      // captured here because clearSession() is about to drop the scans.
       setSubmittedSummary({
         operationType,
         boxCount: scannedBoxes.length,
         dockDoorBarcode,
         trailerBarcode,
+        breakdown: buildCommodityTally(scannedBoxes, commodities),
       });
       clearSession();
       setSubmitState('idle');
@@ -226,14 +306,41 @@ export default function App() {
     setStage('selection');
   };
 
+  // An unprovisioned device cannot record anything usefully, so setup comes
+  // before the rest of the app rather than being one stage among others.
+  if (!warehouseId) {
+    return (
+      <div className="app">
+        <WarehouseSetupScreen
+          warehouses={warehouses}
+          currentWarehouseId={null}
+          onConfirm={handleWarehouseConfirm}
+        />
+      </div>
+    );
+  }
+
   return (
     <div className="app">
+      {stage === 'warehouse-setup' && (
+        <WarehouseSetupScreen
+          warehouses={warehouses}
+          currentWarehouseId={warehouseId}
+          onConfirm={handleWarehouseConfirm}
+          onCancel={() => setStage('selection')}
+        />
+      )}
       {stage === 'selection' && (
-        <SelectionScreen onSelect={handleOperationSelect} />
+        <SelectionScreen
+          warehouseId={warehouseId}
+          onSelect={handleOperationSelect}
+          onChangeWarehouse={() => setStage('warehouse-setup')}
+        />
       )}
       {stage === 'confirmation' && (
         <ConfirmationScreen
           operationType={operationType}
+          warehouseId={warehouseId}
           onConfirm={handleConfirmYes}
           onBack={handleConfirmNo}
         />
@@ -241,6 +348,7 @@ export default function App() {
       {stage === 'scan-dock-door' && (
         <ScanDockDoorScreen
           operationType={operationType}
+          warehouseId={warehouseId}
           onDockDoorScanned={handleDockDoorScanned}
           onBack={() => setStage('selection')}
         />
@@ -248,6 +356,7 @@ export default function App() {
       {stage === 'scan-trailer' && (
         <ScanTrailerScreen
           operationType={operationType}
+          warehouseId={warehouseId}
           dockDoorBarcode={dockDoorBarcode}
           onTrailerScanned={handleTrailerScanned}
           onBack={() => setStage('scan-dock-door')}
@@ -256,6 +365,8 @@ export default function App() {
       {stage === 'scan-boxes' && (
         <ScanBoxesScreen
           operationType={operationType}
+          warehouseId={warehouseId}
+          commodities={commodities}
           dockDoorBarcode={dockDoorBarcode}
           trailerBarcode={trailerBarcode}
           scannedBoxes={scannedBoxes}
@@ -263,6 +374,9 @@ export default function App() {
           onRemoveBox={handleRemoveBox}
           pendingUndo={pendingUndo}
           onUndoRemove={handleUndoRemove}
+          pendingUnknownScan={pendingUnknownScan}
+          onConfirmUnknownScan={handleConfirmUnknownScan}
+          onRejectUnknownScan={handleRejectUnknownScan}
           submitState={submitState}
           submitError={submitError}
           onSubmit={handleSubmit}
@@ -272,7 +386,9 @@ export default function App() {
       {stage === 'submitted' && submittedSummary && (
         <SubmittedScreen
           operationType={submittedSummary.operationType}
+          warehouseId={warehouseId}
           boxCount={submittedSummary.boxCount}
+          breakdown={submittedSummary.breakdown}
           dockDoorBarcode={submittedSummary.dockDoorBarcode}
           trailerBarcode={submittedSummary.trailerBarcode}
           onStartNext={handleStartNext}

@@ -1,5 +1,5 @@
 import React from "react";
-import logo from "../assets/smilingGCropped.jpg";
+import AppHeader from "./AppHeader.jsx";
 
 const OPERATION_LABELS = {
   load: "Load Trailer",
@@ -9,6 +9,7 @@ const OPERATION_LABELS = {
 
 export default function ConfirmationScreen({
   operationType,
+  warehouseId,
   onConfirm,
   onBack,
 }) {
@@ -16,15 +17,7 @@ export default function ConfirmationScreen({
 
   return (
     <div className="screen">
-      <header className="header">
-        <div className="header-inner">
-          <img src={logo} alt="Company Logo" className="header-logo" />
-          <div>
-            <h1 className="header-title">IMS</h1>
-            <p className="header-subtitle">Confirm Selection</p>
-          </div>
-        </div>
-      </header>
+      <AppHeader subtitle="Confirm Selection" warehouseId={warehouseId} />
 
       <main className="main-content">
         <div className="confirm-card">

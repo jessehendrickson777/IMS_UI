@@ -1,6 +1,8 @@
 import React, { useState } from "react";
-import logo from "../assets/smilingGCropped.jpg";
+import AppHeader from "./AppHeader.jsx";
 import useScannerInput from "../hooks/useScannerInput.js";
+import { commodityLabel } from "../services/referenceData.js";
+import { buildCommodityTally } from "../utils/tally.js";
 
 const OPERATION_LABELS = {
   load: "Load Trailer",
@@ -10,6 +12,8 @@ const OPERATION_LABELS = {
 
 export default function ScanBoxesScreen({
   operationType,
+  warehouseId,
+  commodities,
   dockDoorBarcode,
   trailerBarcode,
   scannedBoxes,
@@ -17,6 +21,9 @@ export default function ScanBoxesScreen({
   onRemoveBox,
   pendingUndo,
   onUndoRemove,
+  pendingUnknownScan,
+  onConfirmUnknownScan,
+  onRejectUnknownScan,
   submitState,
   submitError,
   onSubmit,
@@ -37,18 +44,14 @@ export default function ScanBoxesScreen({
   const boxCount = scannedBoxes.length;
   // A load with nothing in it is always a mistake, so submitting is blocked.
   const canSubmit = boxCount > 0 && !isSubmitting;
+  const tally = buildCommodityTally(scannedBoxes, commodities);
 
   return (
     <div className="screen screen-boxes">
-      <header className="header">
-        <div className="header-inner">
-          <img src={logo} alt="Company Logo" className="header-logo" />
-          <div>
-            <h1 className="header-title">IMS</h1>
-            <p className="header-subtitle">{OPERATION_LABELS[operationType]}</p>
-          </div>
-        </div>
-      </header>
+      <AppHeader
+        subtitle={OPERATION_LABELS[operationType]}
+        warehouseId={warehouseId}
+      />
 
       {(dockDoorBarcode || trailerBarcode) && (
         <div className="trailer-badge">
@@ -85,7 +88,7 @@ export default function ScanBoxesScreen({
         <div className="scan-bar-meta">
           {lastScanned && (
             <p className="last-scanned">
-              Last: <strong>{lastScanned}</strong>
+              Last: <strong>{commodityLabel(commodities, lastScanned)}</strong>
             </p>
           )}
           <button
@@ -99,6 +102,24 @@ export default function ScanBoxesScreen({
         </div>
       </div>
 
+      {/* An unknown code is almost always a trailer or dock door barcode scanned
+          into the box field, so it is worth interrupting for. */}
+      {pendingUnknownScan && (
+        <div className="unknown-scan" role="alert">
+          <p className="unknown-scan-msg">
+            <strong>{pendingUnknownScan}</strong> is not a known commodity code.
+          </p>
+          <div className="unknown-scan-actions">
+            <button className="btn btn-cancel" onClick={onRejectUnknownScan}>
+              Discard Scan
+            </button>
+            <button className="btn btn-back" onClick={onConfirmUnknownScan}>
+              Add Anyway
+            </button>
+          </div>
+        </div>
+      )}
+
       <div className="scanned-summary">
         <span className="scanned-count">{boxCount}</span>
         <span className="scanned-count-label">
@@ -111,22 +132,27 @@ export default function ScanBoxesScreen({
         {boxCount === 0 ? (
           <p className="empty-list-msg">No boxes scanned yet.</p>
         ) : (
-          <ul className="scanned-list">
-            {scannedBoxes.map((item, index) => (
+          <ul className="tally-list">
+            {tally.map((row, index) => (
               <li
-                key={item.id}
-                className={`scanned-item ${index === 0 ? "scanned-item-new" : ""}`}
+                key={row.barcode}
+                className={`tally-row ${index === 0 ? "tally-row-new" : ""}`}
               >
-                <span className="scanned-barcode">{item.barcode}</span>
-                <span className="scanned-time">{item.displayTime}</span>
+                <div className="tally-label-group">
+                  <span className="tally-label">{row.label}</span>
+                  {row.unrecognised && (
+                    <span className="tally-unknown-badge">Unknown code</span>
+                  )}
+                </div>
+                <span className="tally-count">{row.count}</span>
                 <button
                   type="button"
                   className="btn-remove-box"
-                  onClick={() => onRemoveBox(item.id)}
+                  onClick={() => onRemoveBox(row.newestBoxId)}
                   disabled={isSubmitting}
-                  aria-label={`Remove ${item.barcode}`}
+                  aria-label={`Remove one ${row.label}, scanned ${row.newestDisplayTime}`}
                 >
-                  ✕
+                  −
                 </button>
               </li>
             ))}
@@ -137,7 +163,10 @@ export default function ScanBoxesScreen({
       {pendingUndo && (
         <div className="undo-bar" role="status">
           <span className="undo-bar-msg">
-            Removed <strong>{pendingUndo.box.barcode}</strong>
+            Removed{" "}
+            <strong>
+              {commodityLabel(commodities, pendingUndo.box.barcode)}
+            </strong>
           </span>
           <button type="button" className="undo-bar-btn" onClick={onUndoRemove}>
             Undo

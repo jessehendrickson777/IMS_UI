@@ -1,5 +1,5 @@
 import React from "react";
-import logo from "../assets/smilingGCropped.jpg";
+import AppHeader from "./AppHeader.jsx";
 
 const OPERATION_LABELS = {
   load: "Load Trailer",
@@ -11,22 +11,16 @@ const OPERATION_LABELS = {
 // see that the data landed before walking away from the dock.
 export default function SubmittedScreen({
   operationType,
+  warehouseId,
   boxCount,
+  breakdown = [],
   dockDoorBarcode,
   trailerBarcode,
   onStartNext,
 }) {
   return (
     <div className="screen">
-      <header className="header">
-        <div className="header-inner">
-          <img src={logo} alt="Company Logo" className="header-logo" />
-          <div>
-            <h1 className="header-title">IMS</h1>
-            <p className="header-subtitle">Load Submitted</p>
-          </div>
-        </div>
-      </header>
+      <AppHeader subtitle="Load Submitted" warehouseId={warehouseId} />
 
       <main className="main-content">
         <div className="confirm-card">
@@ -37,6 +31,20 @@ export default function SubmittedScreen({
           <p className="confirm-selection">
             {boxCount} box{boxCount !== 1 ? "es" : ""}
           </p>
+
+          {/* Per-commodity counts read as a receipt the operator can check
+              against what they physically moved. Shows raw barcodes until the
+              commodity list is populated. */}
+          {breakdown.length > 0 && (
+            <ul className="submitted-breakdown">
+              {breakdown.map((row) => (
+                <li key={row.barcode} className="submitted-breakdown-row">
+                  <span className="submitted-breakdown-label">{row.label}</span>
+                  <span className="submitted-breakdown-count">{row.count}</span>
+                </li>
+              ))}
+            </ul>
+          )}
 
           {(dockDoorBarcode || trailerBarcode) && (
             <dl className="submitted-details">
