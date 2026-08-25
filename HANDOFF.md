@@ -1,12 +1,15 @@
 # IMS UI — Backend Integration Handoff
 
-Front end for the forklift/dock scanning workflow. React 18 + Vite, no router, no
-state library, no API layer yet.
+Front end for the forklift/dock scanning workflow. React 18 + Vite, no router and
+no state library — all state lives in `App.jsx`.
 
-**Current status: the submit flow is built, against a stub.** The operator can
-complete a load and submit it; `src/services/imsApi.js` fakes the network call.
-Replacing that one function with a real request is the main remaining work — the
-loading, error, retry and success states around it already exist.
+**Current status: the full operator workflow is built against stubs.** An operator
+can provision the device, run a load or unload, scan boxes, correct mis-scans and
+submit. Every network call is faked in `src/services/imsApi.js`.
+
+The remaining work is replacing three stub functions there with real requests.
+The states around them — loading, error, retry, success, offline fallbacks — are
+already implemented and should not need changing.
 
 ---
 
@@ -17,6 +20,20 @@ npm install
 npm run dev      # http://localhost:5173
 npm run build    # outputs to dist/
 ```
+
+## Deployment
+
+Currently deployed to GitHub Pages by `.github/workflows/static.yml` on every
+push to `main`. The workflow builds and publishes `dist/` as a Pages artifact.
+
+**`vite.config.js` sets `base: "/IMS_UI/"`** to match the Pages sub-path. Serving
+the app from a different path — an ASP.NET host at the site root, for example —
+requires changing `base` to match, or every asset request 404s and the page loads
+blank with no error in the UI.
+
+`dist/` is committed to the repository but the workflow rebuilds it, so the
+committed copy is not what gets served. It can be removed from version control
+once nothing depends on it.
 
 ---
 
@@ -60,8 +77,11 @@ for both**.
 | `src/services/imsApi.js`                | **Backend boundary — replace the stubs here**             |
 
 `App.jsx` is the only stateful component. Screens are presentational — they take
-values and callbacks as props and own nothing but local UI state. **All backend
-work belongs in `App.jsx`**; the screens should not need to change.
+values and callbacks as props and own nothing but local UI state.
+
+Backend work is confined to two places: **network calls go in
+`src/services/imsApi.js`**, and the handlers that call them are in `App.jsx`. The
+screen components should not need to change.
 
 ---
 
@@ -95,7 +115,7 @@ API should receive:
 and `trailer` are both `null`.
 
 Boxes are stored **newest-first** (prepended) because the UI shows most-recent at
-top. Reverse if you want chronological order on the wire.
+top. Reverse them if chronological order is wanted on the wire.
 
 ### Box barcodes are commodity types, not unique boxes
 
@@ -106,9 +126,9 @@ repeats as an error.
 
 The payload is deliberately **one row per scan** rather than counts per commodity.
 Counts are a `GROUP BY` away, but per-scan timing cannot be recovered from
-counts — and that timing is what gives you throughput, how long a trailer took,
-and the only remaining signal of a scanner double-trigger. The UI shows a tally;
-the wire keeps the detail.
+counts — and that timing is what yields throughput, how long a trailer took, and
+the only remaining signal of a scanner double-trigger. The UI shows a tally; the
+wire keeps the detail.
 
 A consequence worth knowing: because barcodes repeat, **an accidental double-scan
 is indistinguishable from two real boxes.** Nothing downstream can detect it. If
@@ -116,9 +136,15 @@ counts start looking inflated, check the scanners' re-read delay setting.
 
 ### warehouseId
 
-Set per device (see below) and sent on every session. `unrecognised` is `true`
-when the barcode was not in the device's commodity list at scan time — see the
-reference data section.
+Identifies the site the work happened at. Set once per device during
+provisioning, and sent on every session. See "Warehouse assignment" below.
+
+### unrecognised
+
+`true` when the barcode was not present in the device's commodity list at the
+moment it was scanned, and the operator chose to record it anyway. It means "this
+device did not recognise the code", not "this code is invalid" — a device running
+a stale list will flag legitimate new commodities. See the reference data section.
 
 ### sessionId
 
@@ -132,7 +158,9 @@ hand-rolled v4 UUID when `crypto.randomUUID()` is unavailable (non-HTTPS hosts).
 
 ## The four integration seams
 
-All in `App.jsx`. Each is currently a local state update.
+Seams 1–3 are handlers in `App.jsx` that currently only update local state — they
+are the hooks for validation or per-scan posting, if either is wanted. Seam 4 is
+the submit itself, and is the one that has to be implemented.
 
 **1. `handleDockDoorScanned(barcode)`** — dock door scanned. Validate the barcode
 is a real dock door and reject early if not, rather than letting a bad value
@@ -142,7 +170,7 @@ propagate through the whole session.
 natural place to fetch a manifest / expected box count if that exists.
 
 **3. `handleBoxScanned(barcode)`** — one box. This is the hot path; an operator
-may hit it hundreds of times per load. If you post per-scan, it must be
+may hit it hundreds of times per load. Posting per-scan here must be
 fire-and-forget with a retry queue — it cannot block the UI, because the next
 scan may arrive within a second.
 
@@ -181,8 +209,8 @@ The rules the client follows, which the API should not fight:
 - **Unknown codes warn, they do not block.** If a commodity is added server-side
   and a handheld has not refreshed, strict rejection would stop work on the
   floor. The operator gets a prompt and can add it anyway; the row is flagged
-  `unrecognised: true`. **A report on those flags is how you find devices with
-  stale lists** — worth building.
+  `unrecognised: true`. **A report on those flags is the way to find devices
+  running stale lists** — worth building.
 - **Warehouses ship with a seed** (`WAREHOUSE_SEED`, currently 81/83/84/85/86/89)
   because the list is needed at first run with no cache and possibly no network.
   Commodities deliberately have no seed: a stale bundled list would look like
@@ -194,11 +222,11 @@ Currently chosen on the device at first run, stored under `ims.warehouseId.v1`,
 shown in the header on every screen, and changeable only from the idle screen
 behind a confirmation.
 
-**This belongs on the server.** The right long-term answer is device
+**This belongs on the server.** The intended long-term answer is device
 registration: the handheld asks who it is and the server answers "warehouse 83",
-authoritatively. Please allow for that in the schema — device → warehouse
-assignment — and treat the client's `warehouseId` as a claim to validate rather
-than a fact. The client-side picker then degrades into a fallback for
+authoritatively. The schema should allow for that — a device → warehouse
+assignment — and should treat the client's `warehouseId` as a claim to validate
+rather than a fact. The client-side picker then degrades into a fallback for
 unregistered devices.
 
 Until then the exposure is a mis-provisioned device silently mislabelling every
@@ -223,8 +251,8 @@ Not implemented, because they need a backend answer or a warehouse-process
 decision. Roughly in priority order:
 
 1. **No operator identity.** Nothing records _who_ scanned. Since the point of the
-   dock door step is tracking warehouse usage, you likely want operator + shift on
-   the payload. Needs a login or badge-scan step that does not exist yet.
+   dock door step is tracking warehouse usage, operator + shift are likely wanted
+   on the payload. Needs a login or badge-scan step that does not exist yet.
 2. **No persistence.** State is in-memory only. Backgrounding the app, a reload,
    or a battery-saver kill loses an in-progress load — a real risk on a handheld,
    and painful at fifty boxes in. Wants `sessionStorage` or IndexedDB, ideally
@@ -235,8 +263,8 @@ decision. Roughly in priority order:
 4. **Dock door and trailer barcodes are still unvalidated.** Box scans are now
    checked against the commodity list, but the dock door and trailer prompts
    accept any string. Needs those barcode schemes to fix.
-6. **Removals are not recorded.** An operator can remove a mis-scanned row (see
-   below), and the removed box simply never reaches the payload. That is correct
+5. **Removals are not recorded.** An operator can remove a mis-scanned row, and
+   the removed box simply never reaches the payload. That is correct
    for a single submit at the end, but if this moves to per-scan posting it
    becomes a delete/void call — and warehouse accountability may want the removal
    itself recorded ("scanned BX-19, removed it 4 seconds later") rather than

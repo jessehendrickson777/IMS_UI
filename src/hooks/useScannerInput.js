@@ -6,14 +6,14 @@ import { useCallback, useEffect, useRef, useState } from "react";
 // terminator keystroke (Enter). Three things make that unreliable on a handheld:
 //
 //   1. Keystrokes only reach an <input> that still has focus. Operators tap the
-//      screen and focus goes missing, so scans vanish with no feedback. We also
-//      listen on the document, which means a scan registers whether or not the
-//      field happens to be focused.
+//      screen and focus goes missing, so scans vanish with no feedback. A
+//      document-level listener is used as well, so a scan registers whether or
+//      not the field happens to be focused.
 //   2. Focusing a text input on a phone or tablet pops the soft keyboard over
 //      the UI. inputMode="none" keeps it hidden while still accepting the
 //      scanner's keystrokes; toggleSoftKeyboard turns it on to type by hand.
 //   3. Reading the finished barcode from React state can lag behind a scanner
-//      that types faster than a re-render, so we read it off the DOM node (or
+//      that types faster than a re-render, so it is read off the DOM node (or
 //      the document-level buffer) instead.
 
 // Scanners emit a whole barcode in well under this long, so an idle gap means

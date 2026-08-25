@@ -99,8 +99,8 @@ export function commodityLabel(commodities, barcode) {
   return match?.label ?? barcode;
 }
 
-// True only when we hold a list AND the barcode is absent from it. With no list
-// we cannot know, so nothing is called unrecognised.
+// True only when a list is loaded AND the barcode is absent from it. With no
+// list there is nothing to check against, so nothing is called unrecognised.
 export function isUnrecognisedBarcode(commodities, barcode) {
   if (commodities.length === 0) return false;
   return !commodities.some((item) => item.barcode === barcode);
