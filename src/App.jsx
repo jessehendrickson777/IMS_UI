@@ -109,23 +109,21 @@ export default function App() {
   };
 
   const handleConfirmYes = () => {
-    // A confirmed operation is the start of a session, so mint its id here.
+    // A confirmed operation is the start of a session, so mint its id here and
+    // reset everything, for every operation type. "Start Over" on the dock door
+    // screen returns to Selection without clearing, so a tipper started next
+    // would otherwise inherit the abandoned load's dock door into its payload.
     setSessionId(createSessionId());
     setSessionStartedAt(new Date().toISOString());
+    setDockDoorBarcode('');
+    setTrailerBarcode('');
     setDockDoorScannedAt(null);
     setTrailerScannedAt(null);
+    setScannedBoxes([]);
     setSubmitState('idle');
     setSubmitError('');
 
-    if (operationType === 'tipper') {
-      setScannedBoxes([]);
-      setStage('scan-boxes');
-    } else {
-      setDockDoorBarcode('');
-      setTrailerBarcode('');
-      setScannedBoxes([]);
-      setStage('scan-dock-door');
-    }
+    setStage(operationType === 'tipper' ? 'scan-boxes' : 'scan-dock-door');
   };
 
   const handleConfirmNo = () => {
