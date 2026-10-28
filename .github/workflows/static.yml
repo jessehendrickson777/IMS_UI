@@ -32,6 +32,9 @@ jobs:
 
       - name: Build
         run: npm run build
+        env:
+          # Pages serves the site under /IMS_UI/, not the root; see vite.config.js.
+          IMS_BASE_PATH: /IMS_UI/
 
       - name: Setup Pages
         uses: actions/configure-pages@v5
