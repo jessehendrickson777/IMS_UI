@@ -15,6 +15,10 @@ function shouldSimulateFailure() {
 // Contract notes for the real implementation:
 //   - payload.sessionId is a client-generated GUID; treat it as an idempotency
 //     key so a retry after a network drop cannot record the load twice.
+//   - The API should answer a sessionId it already has with the same success
+//     as the first time, not a 409. The first attempt may have landed with
+//     only its response lost; an error then tells the operator a recorded
+//     load failed, and every retry fails the same way.
 //   - Throw (or reject) on a non-OK response. The caller keeps the operator's
 //     scans and offers a retry, and only clears them once this resolves.
 export async function submitSession(payload) {
@@ -24,17 +28,36 @@ export async function submitSession(payload) {
     throw new Error("Could not reach the server. Check the connection.");
   }
 
-  // Replace everything above with the real call, e.g.:
+  // Replace everything above with the real call. Three things in this example
+  // that a bare fetch lacks, each of which the UI depends on:
+  //   - A timeout. Without one, a request that never settles leaves the screen
+  //     on "Submitting…" with scanning disabled for minutes.
+  //   - Readable messages. The message is shown to the operator as-is, and a
+  //     dropped connection otherwise reads "Failed to fetch".
+  //   - Checking the answer came from the API. A request that misses every
+  //     endpoint can come back 200 with the HTML page; counting that as success
+  //     would clear a load that was never recorded.
   //
-  // const response = await fetch("/api/sessions", {
-  //   method: "POST",
-  //   headers: { "Content-Type": "application/json" },
-  //   body: JSON.stringify(payload),
-  // });
-  // if (!response.ok) {
-  //   throw new Error(`Submit failed (${response.status})`);
+  // let response;
+  // try {
+  //   response = await fetch("/api/sessions", {
+  //     method: "POST",
+  //     headers: { "Content-Type": "application/json" },
+  //     body: JSON.stringify(payload),
+  //     signal: AbortSignal.timeout(20000),
+  //   });
+  // } catch {
+  //   throw new Error("Could not reach the server. Check the connection.");
   // }
-  // return response.json();
+  // const isJson = (response.headers.get("content-type") ?? "").includes("json");
+  // const body = isJson ? await response.json() : null;
+  // if (!response.ok) {
+  //   throw new Error(body?.error ?? `Submit failed (HTTP ${response.status}).`);
+  // }
+  // if (body?.sessionId !== payload.sessionId) {
+  //   throw new Error("Unexpected response from the server.");
+  // }
+  // return body;
 
   console.info("[IMS] submitSession (stub)", payload);
   return { ok: true, sessionId: payload.sessionId };

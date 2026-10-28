@@ -21,19 +21,65 @@ npm run dev      # http://localhost:5173
 npm run build    # outputs to dist/
 ```
 
+To run the dev server against the ASP.NET API on the same machine (PowerShell):
+
+```powershell
+$env:IMS_API_URL = "https://localhost:7xxx"   # the API's https URL from launchSettings.json
+npm run dev
+```
+
+The dev server then forwards `/api` to the API, so requests stay same-origin as
+they are in production. Without `IMS_API_URL` there is no proxy.
+
 ## Deployment
 
-Currently deployed to GitHub Pages by `.github/workflows/static.yml` on every
-push to `main`. The workflow builds and publishes `dist/` as a Pages artifact.
+Hosted the same way as the Mileage app (`Mileage_App_ASP.NET`, see its
+`docs/DEPLOYMENT.md`): one ASP.NET Core application on IIS, against SQL Server,
+serving both the JSON API under `/api` and this front end as static files from
+its `wwwroot`. There is no Node.js on the server. `npm run build` runs on the
+build machine, and `dist/` is copied into the API's `wwwroot` before
+`dotnet publish`.
 
-**`vite.config.js` sets `base: "/IMS_UI/"`** to match the Pages sub-path. Serving
-the app from a different path — an ASP.NET host at the site root, for example —
-requires changing `base` to match, or every asset request 404s and the page loads
-blank with no error in the UI.
+- **Host it at the root of its own IIS site**, such as `https://ims.example.org/`,
+  not under a path of another site. Assets load from `/assets/…` and API calls
+  go to `/api/…`, both root-relative.
+- **`base` in `vite.config.js` is `/`.** Only the GitHub Pages demo build
+  (`.github/workflows/static.yml`) overrides it, with `IMS_BASE_PATH=/IMS_UI/`.
+  A base that does not match where the page is served makes every asset 404,
+  and the page loads blank with no error.
+- **`dist/` is build output** and is not committed.
+- **HTTPS, with a certificate the handhelds trust**, as for Mileage.
+- **Pick the final host name before rollout.** The warehouse a device is
+  provisioned for lives in `localStorage`, which belongs to the origin, so
+  changing the host name later sends every handheld back to Warehouse Setup.
 
-`dist/` is committed to the repository but the workflow rebuilds it, so the
-committed copy is not what gets served. It can be removed from version control
-once nothing depends on it.
+### What the API has to do for the front end
+
+Copy the static-file arrangement from the Mileage app's `Program.cs`:
+
+- `UseDefaultFiles()` and `UseStaticFiles()`, sending `Cache-Control: no-cache`
+  on `.html`. Script and stylesheet names are content-hashed, so they keep the
+  default caching. As with Mileage, a handheld that is never reloaded keeps
+  running the previous front end after a release.
+- **A JSON 404 for unmatched `/api/{**path}`**, alongside
+  `MapFallbackToFile("index.html")`. Without it, a request to an endpoint that
+  does not exist gets the page back with a 200. The submit example in
+  `imsApi.js` refuses any response that is not JSON echoing the `sessionId`.
+- `Cache-Control: no-store` on `/api` responses.
+- Errors as JSON `{ "error": "…" }`, one sentence written for the operator. The
+  UI shows it followed by "Your N scans are still here — try again."
+
+### Authentication — decide before building the API
+
+The Mileage API requires a signed-in user on every endpoint by default (the
+`FallbackPolicy` in its `Program.cs`). **This UI has no sign-in screen.** An API
+started from that template answers 401 to everything: submits fail (safely,
+since the scans are kept) and can never succeed, and reference data silently
+never refreshes.
+
+Either mark the IMS endpoints `[AllowAnonymous]` and rely on the network
+(reachable from warehouse Wi-Fi only), or add a sign-in step to the UI first.
+A sign-in step would also settle open decision 1, operator identity.
 
 ---
 
@@ -58,23 +104,23 @@ for both**.
 
 ## Files
 
-| Path                                    | Role                                                      |
-| --------------------------------------- | --------------------------------------------------------- |
-| `src/App.jsx`                           | All state. Stage machine, every handler, payload builder. |
-| `src/components/SelectionScreen.jsx`    | Pick operation type                                       |
-| `src/components/ConfirmationScreen.jsx` | Yes/no confirm                                            |
-| `src/components/ScanDockDoorScreen.jsx` | Dock door barcode                                         |
-| `src/components/ScanTrailerScreen.jsx`  | Trailer barcode                                           |
-| `src/components/AppHeader.jsx`          | Shared header, incl. the always-visible warehouse badge    |
-| `src/components/WarehouseSetupScreen.jsx` | First-run device provisioning                           |
-| `src/components/ScanBoxesScreen.jsx`    | Box scans, commodity tally, submit / discard               |
-| `src/components/SubmittedScreen.jsx`    | Success confirmation after the server accepts             |
-| `src/hooks/useScannerInput.js`          | All barcode-scanner input handling                        |
-| `src/utils/ids.js`                      | Client-side session GUID                                  |
-| `src/utils/warehouseStore.js`           | Which warehouse this device is provisioned for            |
-| `src/utils/tally.js`                    | Groups scans into per-commodity counts                     |
-| `src/services/referenceData.js`         | Cached commodity / warehouse lists, fail-open lookups      |
-| `src/services/imsApi.js`                | **Backend boundary — replace the stubs here**             |
+| Path                                      | Role                                                      |
+| ----------------------------------------- | --------------------------------------------------------- |
+| `src/App.jsx`                             | All state. Stage machine, every handler, payload builder. |
+| `src/components/SelectionScreen.jsx`      | Pick operation type                                       |
+| `src/components/ConfirmationScreen.jsx`   | Yes/no confirm                                            |
+| `src/components/ScanDockDoorScreen.jsx`   | Dock door barcode                                         |
+| `src/components/ScanTrailerScreen.jsx`    | Trailer barcode                                           |
+| `src/components/AppHeader.jsx`            | Shared header, incl. the always-visible warehouse badge   |
+| `src/components/WarehouseSetupScreen.jsx` | First-run device provisioning                             |
+| `src/components/ScanBoxesScreen.jsx`      | Box scans, commodity tally, submit / discard              |
+| `src/components/SubmittedScreen.jsx`      | Success confirmation after the server accepts             |
+| `src/hooks/useScannerInput.js`            | All barcode-scanner input handling                        |
+| `src/utils/ids.js`                        | Client-side session GUID                                  |
+| `src/utils/warehouseStore.js`             | Which warehouse this device is provisioned for            |
+| `src/utils/tally.js`                      | Groups scans into per-commodity counts                    |
+| `src/services/referenceData.js`           | Cached commodity / warehouse lists, fail-open lookups     |
+| `src/services/imsApi.js`                  | **Backend boundary — replace the stubs here**             |
 
 `App.jsx` is the only stateful component. Screens are presentational — they take
 values and callbacks as props and own nothing but local UI state.
@@ -151,7 +197,11 @@ a stale list will flag legitimate new commodities. See the reference data sectio
 Generated client-side in `src/utils/ids.js` when the operation is confirmed, and
 included in the payload deliberately: **treat it as an idempotency key.** A
 handheld that loses wifi mid-submit will retry the same `sessionId`, and the
-backend should recognise it rather than record the load twice. It falls back to a
+backend should recognise it rather than record the load twice — **and answer it
+with the same success as the first time, not a 409.** The first attempt may
+have landed with only its response lost; an error tells the operator a recorded
+load failed, and every retry then fails the same way. `completedAt` differs
+between attempts, so match on `sessionId` alone. It falls back to a
 hand-rolled v4 UUID when `crypto.randomUUID()` is unavailable (non-HTTPS hosts).
 
 ---
@@ -177,8 +227,10 @@ scan may arrive within a second.
 **4. `submitSession(payload)` in `src/services/imsApi.js`** — the real work.
 `handleSubmit()` in `App.jsx` already calls it and handles everything around it;
 replace the stub body with the actual request (a commented `fetch` example is in
-the file). Throw or reject on a non-OK response — the caller depends on that to
-show the error and keep the scans.
+the file, with the timeout and response checks it needs). Throw or reject on a
+non-OK response — the caller depends on that to show the error and keep the
+scans. The example expects `POST /api/sessions` to answer 2xx with
+`{ "sessionId": "…" }`.
 
 **Do not move the state-clearing.** `handleSubmit` clears the session only after
 `submitSession` resolves. If a submit fails, the operator's scans are still there
@@ -215,6 +267,8 @@ The rules the client follows, which the API should not fight:
   because the list is needed at first run with no cache and possibly no network.
   Commodities deliberately have no seed: a stale bundled list would look like
   real validation and give false confidence about which codes are valid.
+- **Give the server's warehouses the seed's ids** (`"81"`, `"83"`, …, strings).
+  A device provisioned from the seed sends exactly those as `warehouseId`.
 
 ### Warehouse assignment, and where it should end up
 
@@ -237,8 +291,8 @@ record it produces. Showing it in the header is the mitigation, not a fix.
 In the browser console:
 
 ```js
-window.__imsForceSubmitFailure = true;   // submits now fail
-window.__imsForceSubmitFailure = false;  // back to succeeding
+window.__imsForceSubmitFailure = true; // submits now fail
+window.__imsForceSubmitFailure = false; // back to succeeding
 ```
 
 Confirm that a failed submit keeps the scan list intact and that retrying works.
