@@ -31,6 +31,10 @@ import { buildCommodityTally } from './utils/tally.js';
 // short enough that it is gone before the operator submits.
 const UNDO_WINDOW_MS = 6000;
 
+// Reference data is re-fetched at most this often, however many times the
+// operator passes through Selection or wakes the device there.
+const REFRESH_MIN_INTERVAL_MS = 5 * 60 * 1000;
+
 export default function App() {
   // Device configuration and reference data. Read synchronously from cache so
   // there is no loading state on the scanning path, then refreshed in the
@@ -68,6 +72,8 @@ export default function App() {
   const undoTimerRef = useRef(null);
   // Stable per-row identity, so removing a row cannot disturb the others.
   const nextBoxIdRef = useRef(1);
+  // When reference data was last requested; 0 means not yet.
+  const lastRefreshRef = useRef(0);
 
   const clearUndoTimer = () => {
     if (undoTimerRef.current) {
@@ -81,20 +87,32 @@ export default function App() {
   // Background refresh of reference data. Deliberately not awaited anywhere and
   // never surfaces an error: the cached values are already in state, and a
   // failed refresh must not interrupt an operator.
+  //
+  // Runs at idle points only: app start, each return to Selection, and the
+  // device waking while on Selection. A handheld left open all shift would
+  // otherwise keep the list it started with, and prompt on every box of a
+  // commodity added since. Never mid-session, so it cannot compete with scans.
   useEffect(() => {
-    let cancelled = false;
+    if (stage !== 'selection') return undefined;
 
-    refreshWarehouses().then((list) => {
-      if (!cancelled) setWarehouses(list);
-    });
-    refreshCommodities().then((list) => {
-      if (!cancelled) setCommodities(list);
-    });
-
-    return () => {
-      cancelled = true;
+    const refresh = () => {
+      const now = Date.now();
+      if (now - lastRefreshRef.current < REFRESH_MIN_INTERVAL_MS) return;
+      lastRefreshRef.current = now;
+      // Applied even if a session starts before these resolve: a newer list
+      // changes labels and the check on later scans, never recorded rows.
+      refreshWarehouses().then(setWarehouses);
+      refreshCommodities().then(setCommodities);
     };
-  }, []);
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') refresh();
+    };
+
+    refresh();
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () =>
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+  }, [stage]);
 
   const handleWarehouseConfirm = (id) => {
     if (!id) return;
