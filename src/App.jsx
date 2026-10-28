@@ -16,6 +16,12 @@ import {
   refreshWarehouses,
 } from './services/referenceData.js';
 import { readWarehouseId, writeWarehouseId } from './utils/warehouseStore.js';
+import {
+  clearActiveSession,
+  isSessionStage,
+  readActiveSession,
+  writeActiveSession,
+} from './utils/sessionStore.js';
 import { buildCommodityTally } from './utils/tally.js';
 
 // App stages
@@ -43,20 +49,26 @@ export default function App() {
   const [warehouses, setWarehouses] = useState(() => readWarehouses());
   const [commodities, setCommodities] = useState(() => readCommodities());
 
-  const [stage, setStage] = useState('selection');
-  const [operationType, setOperationType] = useState(null); // 'load' | 'unload' | 'tipper'
-  const [dockDoorBarcode, setDockDoorBarcode] = useState('');
-  const [trailerBarcode, setTrailerBarcode] = useState('');
-  const [scannedBoxes, setScannedBoxes] = useState([]);
+  // A session left unfinished when the app was last closed, if any. The session
+  // state below starts from it, so the app reopens where the operator was; see
+  // sessionStore.js.
+  const [resumed] = useState(() => readActiveSession());
+
+  const [stage, setStage] = useState(resumed?.stage ?? 'selection');
+  // 'load' | 'unload' | 'tipper'
+  const [operationType, setOperationType] = useState(resumed?.operationType ?? null);
+  const [dockDoorBarcode, setDockDoorBarcode] = useState(resumed?.dockDoorBarcode ?? '');
+  const [trailerBarcode, setTrailerBarcode] = useState(resumed?.trailerBarcode ?? '');
+  const [scannedBoxes, setScannedBoxes] = useState(resumed?.scannedBoxes ?? []);
 
   // Identity and timing for the session being built. Not rendered — this is the
   // payload the backend will need, kept in one place alongside the scans.
   // Timestamps are ISO 8601 / UTC so they are sortable and unambiguous; any
   // human-readable formatting is derived separately for display only.
-  const [sessionId, setSessionId] = useState(null);
-  const [sessionStartedAt, setSessionStartedAt] = useState(null);
-  const [dockDoorScannedAt, setDockDoorScannedAt] = useState(null);
-  const [trailerScannedAt, setTrailerScannedAt] = useState(null);
+  const [sessionId, setSessionId] = useState(resumed?.sessionId ?? null);
+  const [sessionStartedAt, setSessionStartedAt] = useState(resumed?.sessionStartedAt ?? null);
+  const [dockDoorScannedAt, setDockDoorScannedAt] = useState(resumed?.dockDoorScannedAt ?? null);
+  const [trailerScannedAt, setTrailerScannedAt] = useState(resumed?.trailerScannedAt ?? null);
 
   // 'idle' | 'submitting' | 'error'
   const [submitState, setSubmitState] = useState('idle');
@@ -70,8 +82,11 @@ export default function App() {
   // A scanned barcode that is not in the commodity list, awaiting confirmation.
   const [pendingUnknownScan, setPendingUnknownScan] = useState(null);
   const undoTimerRef = useRef(null);
-  // Stable per-row identity, so removing a row cannot disturb the others.
-  const nextBoxIdRef = useRef(1);
+  // Stable per-row identity, so removing a row cannot disturb the others. Starts
+  // past any resumed rows, so a new one cannot reuse an id.
+  const nextBoxIdRef = useRef(
+    (resumed?.scannedBoxes ?? []).reduce((max, box) => Math.max(max, box.id), 1),
+  );
   // When reference data was last requested; 0 means not yet.
   const lastRefreshRef = useRef(0);
 
@@ -88,8 +103,8 @@ export default function App() {
   // never surfaces an error: the cached values are already in state, and a
   // failed refresh must not interrupt an operator.
   //
-  // Runs at idle points only: app start, each return to Selection, and the
-  // device waking while on Selection. A handheld left open all shift would
+  // Runs at idle points only: app start (unless it reopens into a session), each
+  // return to Selection, and the device waking while on Selection. A handheld left open all shift would
   // otherwise keep the list it started with, and prompt on every box of a
   // commodity added since. Never mid-session, so it cannot compete with scans.
   useEffect(() => {
@@ -114,11 +129,44 @@ export default function App() {
       document.removeEventListener('visibilitychange', handleVisibilityChange);
   }, [stage]);
 
+  // Keep the session in progress on the device, so a reload or the browser
+  // being killed does not lose it; see sessionStore.js. Leaving the session
+  // screens, by submitting, discarding or starting over, removes it.
+  useEffect(() => {
+    if (!isSessionStage(stage)) {
+      clearActiveSession();
+      return;
+    }
+    writeActiveSession({
+      stage,
+      operationType,
+      sessionId,
+      sessionStartedAt,
+      dockDoorBarcode,
+      dockDoorScannedAt,
+      trailerBarcode,
+      trailerScannedAt,
+      scannedBoxes,
+    });
+  }, [
+    stage,
+    operationType,
+    sessionId,
+    sessionStartedAt,
+    dockDoorBarcode,
+    dockDoorScannedAt,
+    trailerBarcode,
+    trailerScannedAt,
+    scannedBoxes,
+  ]);
+
   const handleWarehouseConfirm = (id) => {
     if (!id) return;
     writeWarehouseId(id);
     setWarehouseId(id);
-    setStage('selection');
+    // A resumed session on a device whose warehouse setting has gone missing
+    // carries on once one is chosen, rather than being dropped for Selection.
+    setStage((current) => (isSessionStage(current) ? current : 'selection'));
   };
 
   const handleOperationSelect = (type) => {

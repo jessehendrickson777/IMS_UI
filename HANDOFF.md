@@ -118,6 +118,7 @@ for both**.
 | `src/hooks/useScannerInput.js`            | All barcode-scanner input handling                        |
 | `src/utils/ids.js`                        | Client-side session GUID                                  |
 | `src/utils/warehouseStore.js`             | Which warehouse this device is provisioned for            |
+| `src/utils/sessionStore.js`               | The session in progress, saved on the device and resumed  |
 | `src/utils/tally.js`                      | Groups scans into per-commodity counts                    |
 | `src/services/referenceData.js`           | Cached commodity / warehouse lists, fail-open lookups     |
 | `src/services/imsApi.js`                  | **Backend boundary — replace the stubs here**             |
@@ -135,7 +136,8 @@ screen components should not need to change.
 
 State lives in `App.jsx`. Timestamps are **ISO 8601 / UTC** (`toISOString()`).
 Box rows carry a second `displayTime` field which is locale-formatted for the
-on-screen list only — **do not persist it, do not parse it.**
+on-screen list only — **do not store it server-side, do not parse it.** It is
+not in the payload; the device saves it only to redraw a resumed session.
 
 `buildSessionPayload()` in `App.jsx` assembles the whole session in the shape the
 API should receive:
@@ -298,6 +300,10 @@ window.__imsForceSubmitFailure = false; // back to succeeding
 
 Confirm that a failed submit keeps the scan list intact and that retrying works.
 
+Reloading the page partway through a load should reopen it on the same screen
+with the same scans; submitting or discarding it, then reloading, should open on
+Selection.
+
 ---
 
 ## Open decisions
@@ -308,17 +314,14 @@ decision. Roughly in priority order:
 1. **No operator identity.** Nothing records _who_ scanned. Since the point of the
    dock door step is tracking warehouse usage, operator + shift are likely wanted
    on the payload. Needs a login or badge-scan step that does not exist yet.
-2. **No persistence.** State is in-memory only. Backgrounding the app, a reload,
-   or a battery-saver kill loses an in-progress load — a real risk on a handheld,
-   and painful at fifty boxes in. Wants `sessionStorage` or IndexedDB, ideally
-   with resume-on-reopen.
-3. **No offline queue.** Submit is one request at the end of a session. In a dead
-   zone it fails and the operator must wait and retry, holding a full session in
-   memory. If dead zones are common, this wants a queue that drains later.
-4. **Dock door and trailer barcodes are still unvalidated.** Box scans are now
+2. **No offline queue.** Submit is one request at the end of a session. In a dead
+   zone it fails and the operator must wait and retry; the session is kept on the
+   device meanwhile, but the operator cannot start the next one until it lands.
+   If dead zones are common, this wants a queue that drains later.
+3. **Dock door and trailer barcodes are still unvalidated.** Box scans are now
    checked against the commodity list, but the dock door and trailer prompts
    accept any string. Needs those barcode schemes to fix.
-5. **Removals are not recorded.** An operator can remove a mis-scanned row, and
+4. **Removals are not recorded.** An operator can remove a mis-scanned row, and
    the removed box simply never reaches the payload. That is correct
    for a single submit at the end, but if this moves to per-scan posting it
    becomes a delete/void call — and warehouse accountability may want the removal
@@ -351,6 +354,15 @@ decision. Roughly in priority order:
   that commodity, which is the only meaningful reading of "remove one of 20".
 - **Warehouse is device config, not session data**, so `clearSession()` leaves it
   alone and it survives submits, discards and restarts.
+- **The session in progress is saved on the device** (`sessionStore.js`,
+  `localStorage`) while the operator is on the dock door, trailer or box
+  screen, so a reload, a browser killed in the background or a battery-saver
+  restart does not lose a load. It is removed on submit, discard and Start Over,
+  so anything saved is unfinished work, and the app reopens straight into it
+  with no resume prompt. It keeps its `sessionId`: a load resumed after the app
+  died mid-submit is resubmitted under the same id, which is the case the
+  idempotency rule under `sessionId` exists for. The undo bar and an unanswered
+  unknown-code prompt are not saved.
 
 ---
 
