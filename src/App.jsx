@@ -192,7 +192,18 @@ export default function App() {
     // stop work on the floor. But asking still catches the real mistake this
     // guards against: a trailer or dock door barcode scanned into the box field.
     if (isUnrecognisedBarcode(commodities, barcode)) {
-      setPendingUnknownScan(barcode);
+      // Asked once per code per load. Once the operator has added it anyway,
+      // later boxes of it are more of the same commodity, not that mistake, and
+      // a prompt on each would be twenty taps for twenty boxes. Removing every
+      // box of the code brings the prompt back.
+      const alreadyAccepted = scannedBoxes.some(
+        (box) => box.barcode === barcode && box.unrecognised,
+      );
+      if (!alreadyAccepted) {
+        setPendingUnknownScan(barcode);
+        return;
+      }
+      addBox(barcode, true);
       return;
     }
 

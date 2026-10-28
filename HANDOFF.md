@@ -261,8 +261,9 @@ The rules the client follows, which the API should not fight:
 - **Unknown codes warn, they do not block.** If a commodity is added server-side
   and a handheld has not refreshed, strict rejection would stop work on the
   floor. The operator gets a prompt and can add it anyway; the row is flagged
-  `unrecognised: true`. **A report on those flags is the way to find devices
-  running stale lists** — worth building.
+  `unrecognised: true`. The prompt comes once per code per load: further boxes
+  of a code already added anyway go straight in, still flagged. **A report on
+  those flags is the way to find devices running stale lists** — worth building.
 - **Warehouses ship with a seed** (`WAREHOUSE_SEED`, currently 81/83/84/85/86/89)
   because the list is needed at first run with no cache and possibly no network.
   Commodities deliberately have no seed: a stale bundled list would look like
